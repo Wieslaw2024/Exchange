@@ -1,0 +1,63 @@
+Slide 1: Title
+Title: RS + BCH UBER Model — Block Diagram & Computation Flow
+Subtitle: RS(16,8), RS(16,12), RS(20,16) — SEFI_write & SEFI_ic model (15-min window)
+Footer: Author: Wieslaw2024 • Date: 2025-12-04
+
+Slide 2: High-level block diagram
+- Host writes data -> RS Encoder (outer ECC) -> Stripe Mapper (distributes RS symbols across ICs/channels, N_IC=16) -> Per-IC Write Pipeline (Block program time = Block_pages / Pages_per_IC_per_sec) -> NAND/Physical
+- SEFI_write events: page-kill (soft) or block-kill (hard)
+- SEFI_ic events: channel-down (erasure for remainder of window) or block-kill
+
+Slide 3: Computation flow (step-by-step)
+1) Window and rates
+   - SEFI_write_rate_per_IC_per_second = SEFI_write_per_IC_per_day / Seconds_per_day
+   - SEFI_ic_rate_per_IC_per_second = SEFI_ic_per_IC_per_day / Seconds_per_day
+2) Throughput → pages/blocks and program time
+   - Total_NAND_rate_bytes_per_sec = Total_to_NAND_rate_GBps * 1e9
+   - Pages_per_channel_per_sec = Bytes_per_channel_per_sec / Page_bytes
+   - Pages_per_IC_per_sec = Pages_per_channel_per_sec * Channels_per_IC
+   - Block_program_time_sec = Block_pages / Pages_per_IC_per_sec
+3) SEFI_write (900s window)
+   - mu_hard_write_900 = Hard_SEFI_write_rate_per_IC_per_second * 900
+   - mu_soft_write_900 = Soft_SEFI_write_rate_per_IC_per_second * 900
+   - P_block_corrupt_hard_write_900 = mu_hard_write_900 / Blocks_written_per_IC_900
+   - P_our_page_corrupt_soft_write_900 = mu_soft_write_900 / Pages_written_per_IC_900
+4) SEFI_ic (900s window)
+   - mu_ic_channel_900 = SEFI_ic_channel_rate_per_IC_per_second * 900
+   - P_channel_down_900 = 1 - exp(-mu_ic_channel_900)
+5) Per-symbol failure into RS
+   - P_sym_fail_SEFI_total = P_sym_fail_blockkill + P_sym_fail_pagekill + P_sym_fail_SEU_BCH
+6) RS failure (two orthogonal paths)
+   A) Symbol-error path: P_stripe_fail_symbol = 1 - BINOM.DIST(t_RS, RS_n_symbols, p_sym_fail_RS, TRUE)
+   B) Channel-down path: P_stripe_fail_channel = 1 - BINOM.DIST(t_RS, ICs_for_striping, P_channel_down_900, TRUE)
+7) Combine: P_stripe_fail_total ≈ P_stripe_fail_symbol + P_stripe_fail_channel
+   - UBER_per_stripe = P_stripe_fail_total / (RS_k_symbols * Symbol_bits)
+
+Slide 4: Example formulas (compact)
+- SEFI_write_rate_per_IC_per_second = SEFI_write_per_IC_per_day / Seconds_per_day
+- Block_program_time_sec = Block_pages / Pages_per_IC_per_sec
+- P_block_corrupt_hard_write ≈ Hard_SEFI_write_rate_per_IC_per_second * Block_program_time_sec
+- P_our_page_corrupt_soft_write = Soft_SEFI_write_rate_per_IC_per_second / Pages_per_IC_per_sec
+- P_channel_down_900 = 1 - EXP(-SEFI_ic_channel_rate_per_IC_per_second * Write_window_seconds)
+- P_stripe_fail_SEFI_write_RS = 1 - BINOM.DIST(t_RS, RS_n_symbols, p_sym_fail_RS, TRUE)
+- P_stripe_fail_SEFI_ic_RS = 1 - BINOM.DIST(t_RS, ICs_for_striping, P_channel_down_900, TRUE)
+- UBER_per_stripe = (P_stripe_fail_SEFI_write_RS + P_stripe_fail_SEFI_ic_RS) / (RS_k_symbols * Symbol_bits)
+
+Slide 5: Key assumptions & architecture inputs
+- Window = 900 s
+- Channels_total = 32, Channels_per_IC = 2 -> ICs_for_striping = 16
+- Total_to_NAND_rate_GBps = 10
+- SEFI rates: SEFI_write = 100/day/IC (25% hard/75% soft), SEFI_ic = 1/day/IC (25% channel, 75% block)
+- BCH: BCH_n_bits = 1023, BCH_t = 20; SEU_prob_per_bit_per_year = 0.00144
+- RS choices compared: RS(16,8), RS(16,12), RS(20,16)
+
+Slide 6: Interpretation guidance
+- Channel-down SEFI_ic dominates when P_channel_down_900 * n_IC gives non-negligible tail above t_RS.
+- RS with larger t_RS strongly reduces UBER from channel-down tail.
+- Symbol-path often negligible vs channel-down for these parameters.
+- To meet low UBER targets, adjust SEFI rates or increase RS parity (or add redundancy layers).
+
+Slide 7: Appendix / references
+- BINOM.DIST = cumulative binomial in Excel
+- Poisson small-mean approx: P(≥1) ≈ λT
+- For channel-down: P_channel_down_900 = 1 - exp(-λ_channel * 900)
